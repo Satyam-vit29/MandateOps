@@ -5,21 +5,49 @@ import logging
 import re
 from datetime import date, datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models.audit_log import AuditAction
 from app.models.case import Case, CaseStatus
 from app.models.directive import Directive, DirectiveStatus
+from app.models.operations import ExtractionRun
 from app.models.user import User
 from app.services.audit_service import append_audit_log
-from app.services.llm_extraction_service import extract_case_metadata, extract_directives, map_responsibilities
+from app.services.llm_extraction_service import (
+    MODEL,
+    LLMExtractionError,
+    extract_case_metadata,
+    extract_directives,
+    map_responsibilities,
+)
 from app.services.ocr_service import extract_text_from_pdf
 from app.services.rules_engine import DeadlineResult, compute_deadline
 from app.services.risk_calculator import compute_risk
 
 log = logging.getLogger(__name__)
+PROMPT_VERSION = "operative-directives-v1"
+
+
+def _safe_extraction_error(exc: Exception) -> str:
+    if isinstance(exc, LLMExtractionError):
+        detail = str(exc)
+        if "not valid JSON" in detail:
+            summary = "LLM returned invalid JSON"
+        elif "failed after retries" in detail:
+            summary = "LLM provider failed after retries"
+        elif "expected a JSON array" in detail:
+            summary = "LLM result did not contain a directive array"
+        else:
+            summary = "LLM extraction failed"
+    elif isinstance(exc, RuntimeError) and "llm_API_KEY not configured" in str(exc):
+        summary = "LLM API key is not configured"
+    elif isinstance(exc, FileNotFoundError):
+        summary = "Source PDF is unavailable"
+    else:
+        summary = "Extraction failed; consult backend logs"
+    return f"{type(exc).__name__}: {summary}"[:2000]
 
 SYSTEM_ACTOR_EMAIL = "system@aadeshpaalan"
 
@@ -133,26 +161,72 @@ def _deadline_convention_code(time_expr: str, deadline_res: DeadlineResult) -> s
     return None
 
 
-async def process_case_async(db: AsyncSession, case_id: str) -> None:
+async def create_extraction_run(
+    db: AsyncSession,
+    case: Case,
+    *,
+    triggered_by: str | None,
+    status: str = "queued",
+    reprocess_only: bool = False,
+) -> ExtractionRun:
+    await db.execute(select(Case.id).where(Case.id == case.id).with_for_update())
+    latest = await db.scalar(
+        select(func.max(ExtractionRun.run_number)).where(ExtractionRun.case_id == case.id)
+    )
+    run = ExtractionRun(
+        case_id=case.id,
+        run_number=(latest or 0) + 1,
+        status=status,
+        reprocess_only=reprocess_only,
+        triggered_by=triggered_by,
+        model_name="groq",
+        model_version=MODEL,
+        prompt_version=PROMPT_VERSION,
+        source_pdf_sha256=case.pdf_sha256,
+    )
+    db.add(run)
+    await db.flush()
+    return run
+
+
+async def _process_case_body(
+    db: AsyncSession,
+    case_id: str,
+    *,
+    reprocess: bool,
+    retry_initial: bool = False,
+) -> dict:
     system = await _get_system_actor(db)
     case = (await db.execute(select(Case).where(Case.id == case_id))).scalars().first()
     if case is None:
-        return
+        raise RuntimeError("Case no longer exists")
+    if reprocess and case.status != CaseStatus.PENDING_REVIEW:
+        raise RuntimeError("Case is no longer awaiting extraction review")
 
-    await append_audit_log(db, table_name="cases", record_id=case.id,
-        action=AuditAction.UPDATED, officer_id=system.id, officer_name=system.name,
-        new_value={"event": "processing_started"})
-    await db.commit()
+    if not reprocess:
+        await append_audit_log(db, table_name="cases", record_id=case.id,
+            action=AuditAction.UPDATED, officer_id=system.id, officer_name=system.name,
+            new_value={"event": "processing_started"})
+        await db.commit()
 
     # ── OCR ───────────────────────────────────────────────────────────────────
-    ocr = extract_text_from_pdf(case.pdf_path)
-    case.raw_text = ocr["text"]
-    case.ocr_confidence = float(ocr["confidence"])
-    await append_audit_log(db, table_name="cases", record_id=case.id,
-        action=AuditAction.UPDATED, officer_id=system.id, officer_name=system.name,
-        new_value={"event": "ocr_completed", "method": ocr["method"],
-                   "confidence": ocr["confidence"], "pages": ocr["pages"]})
-    await db.commit()
+    if (reprocess or retry_initial) and case.raw_text:
+        ocr = {
+            "text": case.raw_text,
+            "confidence": case.ocr_confidence or 0.0,
+            "pages": 0,
+            "chunks": None,
+            "method": "stored_ocr",
+        }
+    else:
+        ocr = extract_text_from_pdf(case.pdf_path)
+        case.raw_text = ocr["text"]
+        case.ocr_confidence = float(ocr["confidence"])
+        await append_audit_log(db, table_name="cases", record_id=case.id,
+            action=AuditAction.UPDATED, officer_id=system.id, officer_name=system.name,
+            new_value={"event": "ocr_completed", "method": ocr["method"],
+                       "confidence": ocr["confidence"], "pages": ocr["pages"]})
+        await db.commit()
 
     if not settings.llm_api_key:
         raise RuntimeError("llm_API_KEY not configured.")
@@ -165,9 +239,9 @@ async def process_case_async(db: AsyncSession, case_id: str) -> None:
         officer_id=system.id, officer_name=system.name,
     )
 
-    if metadata.case_number and case.case_number == "TBD":
+    if not reprocess and metadata.case_number and case.case_number == "TBD":
         case.case_number = metadata.case_number
-    if metadata.court_name and case.court_name == "TBD":
+    if not reprocess and metadata.court_name and case.court_name == "TBD":
         case.court_name = metadata.court_name
 
     # FIX 3: resolve order_date strictly from metadata — never use today
@@ -176,14 +250,15 @@ async def process_case_async(db: AsyncSession, case_id: str) -> None:
         try:
             from dateutil.parser import parse as dt_parse
             order_date = dt_parse(metadata.order_date, dayfirst=True, fuzzy=True).date()
-            if case.judgment_date is None:
+            if not reprocess and case.judgment_date is None:
                 case.judgment_date = order_date
         except Exception:
             pass
     if order_date is None:
         order_date = case.judgment_date  # may still be None — handled below
 
-    await db.commit()
+    if not reprocess:
+        await db.commit()
 
     # ── PASS 2: Extract operative directives ──────────────────────────────────
     from app.services.llm_extraction_service import _PASS2_CHARS
@@ -222,6 +297,7 @@ async def process_case_async(db: AsyncSession, case_id: str) -> None:
 
     # ── Rules engine + persist (FIX 6: only government_action types) ──────────
     persisted = 0
+    candidate_results: list[dict] = []
     for d in normalized:
         dtype = (d.get("directive_type") or "government_action").strip()
 
@@ -263,44 +339,139 @@ async def process_case_async(db: AsyncSession, case_id: str) -> None:
 
         requires_review = conf < 0.85 or deadline_res.requires_human_review or is_fallback
 
+        candidate = {
+            "directive_text": d.get("directive_text") or "",
+            "source_paragraph": d.get("source_paragraph"),
+            "confidence_score": conf,
+            "owner_designation": d.get("owner_designation") or "Needs Manual Assignment",
+            "owner_department": case.department or "Unassigned",
+            "deadline": deadline_res.deadline.isoformat() if deadline_res.deadline else None,
+            "deadline_basis": deadline_res.basis,
+            "requires_human_review": requires_review,
+            "directive_type": dtype,
+            "is_enforceable": bool(d.get("is_enforceable", True)),
+            "legal_confidence": conf,
+            "deadline_convention": _deadline_convention_code(time_expr, deadline_res),
+            "notes": None,
+        }
+        candidate_results.append(candidate)
+        if reprocess:
+            continue
+
         directive = Directive(
             case_id=case.id,
-            directive_text=d.get("directive_text") or "",
-            source_paragraph=d.get("source_paragraph"),
-            confidence_score=conf,
-            owner_designation=d.get("owner_designation") or "Needs Manual Assignment",
-            owner_department=dtype,
+            directive_text=candidate["directive_text"],
+            source_paragraph=candidate["source_paragraph"],
+            confidence_score=candidate["confidence_score"],
+            owner_designation=candidate["owner_designation"],
+            owner_department=candidate["owner_department"],
             deadline=deadline_res.deadline,
-            deadline_basis=deadline_res.basis,
+            deadline_basis=candidate["deadline_basis"],
             status=DirectiveStatus.PENDING_REVIEW,
             risk_level=None,
-            requires_human_review=requires_review,
-            directive_type=dtype,
-            is_enforceable=bool(d.get("is_enforceable", True)),
-            legal_confidence=conf,
-            deadline_convention=_deadline_convention_code(time_expr, deadline_res),
+            requires_human_review=candidate["requires_human_review"],
+            directive_type=candidate["directive_type"],
+            is_enforceable=candidate["is_enforceable"],
+            legal_confidence=candidate["legal_confidence"],
+            deadline_convention=candidate["deadline_convention"],
             verified_by=None,
             verified_at=None,
-            notes=None,
+            notes=candidate["notes"],
         )
         directive.risk_level = compute_risk(directive, date.today())
         db.add(directive)
         persisted += 1
 
-    case.status = CaseStatus.PENDING_REVIEW
+    if not reprocess:
+        case.status = CaseStatus.PENDING_REVIEW
     await append_audit_log(db, table_name="cases", record_id=case.id,
         action=AuditAction.UPDATED, officer_id=system.id, officer_name=system.name,
         new_value={"event": "rules_engine_completed", "persisted": persisted})
     await db.commit()
+    return {
+        "metadata": {
+            "case_number": metadata.case_number,
+            "court_name": metadata.court_name,
+            "order_date": metadata.order_date,
+            "parties": metadata.parties,
+            "subject_matter": metadata.subject_matter,
+        },
+        "directives": candidate_results,
+    }
 
 
-def launch_processing_task(case_id: str) -> None:
+async def process_case_async(
+    db: AsyncSession,
+    case_id: str,
+    *,
+    run_id: str | None = None,
+    triggered_by: str | None = None,
+) -> None:
+    case = await db.get(Case, case_id)
+    if case is None:
+        raise RuntimeError("Case no longer exists")
+    run = None
+    if run_id:
+        run = (
+            await db.execute(
+                select(ExtractionRun).where(ExtractionRun.id == run_id).with_for_update()
+            )
+        ).scalars().first()
+    if run is None:
+        run = await create_extraction_run(db, case, triggered_by=triggered_by, status="queued")
+    if run.case_id != case.id:
+        raise RuntimeError("Extraction run is not eligible for processing")
+    if run.status != "queued":
+        return
+    reprocess = run.reprocess_only
+    retry_initial = run.run_number > 1 and not reprocess
+    run.status = "running"
+    run.started_at = datetime.now(timezone.utc)
+    await db.commit()
+    try:
+        result = await _process_case_body(
+            db,
+            case_id,
+            reprocess=reprocess,
+            retry_initial=retry_initial,
+        )
+        current_run = await db.get(ExtractionRun, run.id)
+        if current_run is None:
+            raise RuntimeError("Extraction run disappeared during processing")
+        current_run.result_data = result
+        current_run.status = "succeeded"
+        current_run.error_message = None
+        current_run.completed_at = datetime.now(timezone.utc)
+        await db.commit()
+    except Exception as exc:
+        await db.rollback()
+        current_run = await db.get(ExtractionRun, run.id)
+        if current_run is not None:
+            current_run.status = "failed"
+            current_run.error_message = _safe_extraction_error(exc)
+            current_run.completed_at = datetime.now(timezone.utc)
+            await db.commit()
+        log.exception("Extraction run %s failed for case %s", run.id, case_id)
+        raise
+
+
+def launch_processing_task(
+    case_id: str,
+    *,
+    run_id: str | None = None,
+    triggered_by: str | None = None,
+) -> None:
     from app.database import AsyncSessionLocal
 
     async def _run():
         async with AsyncSessionLocal() as db:
             try:
-                await process_case_async(db, case_id)
+                await process_case_async(
+                    db,
+                    case_id,
+                    run_id=run_id,
+                    triggered_by=triggered_by,
+                )
             except Exception as exc:
                 import logging
                 logging.getLogger(__name__).error(

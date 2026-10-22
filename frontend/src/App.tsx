@@ -5,6 +5,7 @@ import { Upload } from "./pages/Upload";
 import { ReviewExtraction } from "./pages/ReviewExtraction";
 import { CaseDetail } from "./pages/CaseDetail";
 import { Login } from "./pages/Login";
+import { EvidenceReview } from "./pages/EvidenceReview";
 import { RequireAuth } from "./components/RequireAuth";
 
 function AppLayout() {
@@ -42,6 +43,14 @@ function AppLayout() {
             }
           />
           <Route
+            path="/evidence-review"
+            element={
+              <RequireAuth roles={["reviewer", "admin"]}>
+                <EvidenceReview />
+              </RequireAuth>
+            }
+          />
+          <Route
             path="/cases/:caseId"
             element={
               <RequireAuth>
@@ -59,4 +68,3 @@ function AppLayout() {
 export default function App() {
   return <AppLayout />;
 }
-

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { apiFetch } from "../api/client";
 import type { CaseStatusResponse } from "../types/api";
@@ -47,6 +47,10 @@ export function Upload() {
           const res = await apiFetch<CaseStatusResponse>(`/api/cases/${caseId}/status`);
           setStatus(res);
           attempts++;
+          if (res.error_message) {
+            setError(`Extraction failed: ${res.error_message}`);
+            return;
+          }
           if (res.status === "pending_review") {
             nav(`/cases/${caseId}/review`, { replace: true });
             return;
@@ -125,6 +129,11 @@ export function Upload() {
         </div>
 
         {error ? <div className="mt-4 text-sm text-risk-overdue">{error}</div> : null}
+        {caseId && status?.error_message && (
+          <Link className="mt-3 inline-block text-sm text-saffron hover:underline" to={`/cases/${caseId}/review`}>
+            Open extraction review to inspect the failed run or retry
+          </Link>
+        )}
       </div>
 
       {caseId ? (
@@ -158,4 +167,3 @@ export function Upload() {
     </div>
   );
 }
-

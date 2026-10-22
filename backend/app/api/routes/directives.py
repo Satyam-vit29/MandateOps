@@ -1,16 +1,15 @@
-from datetime import datetime, timezone
-
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.database import get_db
-from app.models.audit_log import AuditAction
-from app.models.directive import Directive, DirectiveStatus
-from app.models.user import UserRole
+from app.models.directive import Directive
+from app.models.user import User, UserRole
 from app.schemas.directive import DirectiveStatusUpdateIn
 from app.security import require_roles
-from app.services.audit_service import append_audit_log
+from app.services.authorization import get_authorized_directive
+from app.services.directive_lifecycle import transition_directive
 
 
 router = APIRouter(prefix="/api/directives", tags=["directives"])
@@ -21,28 +20,21 @@ async def update_status(
     directive_id: str,
     payload: DirectiveStatusUpdateIn,
     db: AsyncSession = Depends(get_db),
-    user=Depends(require_roles(UserRole.OFFICER, UserRole.ADMIN)),
+    user: User = Depends(require_roles(UserRole.OFFICER, UserRole.REVIEWER, UserRole.ADMIN)),
 ) -> dict:
-    if payload.status not in (DirectiveStatus.IN_PROGRESS, DirectiveStatus.COMPLETED):
-        raise HTTPException(status_code=400, detail="Officers may only set in_progress or completed")
-
-    d = (await db.execute(select(Directive).where(Directive.id == directive_id))).scalars().first()
-    if d is None:
+    await get_authorized_directive(db, directive_id, user)
+    directive = (
+        await db.execute(
+            select(Directive).where(Directive.id == directive_id).with_for_update()
+        )
+    ).scalars().first()
+    if directive is None:
         raise HTTPException(status_code=404, detail="Directive not found")
-
-    old = {"status": d.status.value}
-    d.status = payload.status
-    await append_audit_log(
-        db,
-        table_name="directives",
-        record_id=d.id,
-        action=AuditAction.STATUS_CHANGED,
-        officer_id=user.id,
-        officer_name=user.name,
-        timestamp=datetime.now(timezone.utc),
-        old_value=old,
-        new_value={"status": d.status.value},
-    )
-    await db.commit()
-    return {"ok": True}
-
+    await get_authorized_directive(db, directive_id, user)
+    await transition_directive(db, directive, user, payload.status, payload.reason)
+    try:
+        await db.commit()
+    except StaleDataError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Directive changed concurrently; reload and retry") from exc
+    return {"ok": True, "status": directive.status.value}

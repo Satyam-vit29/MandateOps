@@ -4,6 +4,10 @@ export type DirectiveStatus =
   | "pending_review"
   | "verified"
   | "in_progress"
+  | "submitted_for_review"
+  | "complied"
+  | "rejected"
+  | "disputed"
   | "completed"
   | "overdue"
   | "contempt_risk";
@@ -19,10 +23,39 @@ export interface DashboardSummary {
   compliant_count: number;
 }
 
+export interface DepartmentAccountabilitySummary {
+  department: string;
+  overdue_count: number;
+  upcoming_count: number;
+  verification_waiting_hours: number | null;
+  unresolved_evidence_count: number;
+}
+
+export interface AccountabilityItem {
+  department: string;
+  directive_id: string;
+  directive_text: string;
+  deadline: string | null;
+  risk_level: RiskLevel | null;
+  status: DirectiveStatus;
+  unresolved_evidence_count: number;
+  case_id: string;
+  case_number: string;
+  court_name: string;
+  case_url: string;
+}
+
+export interface DepartmentAccountabilityReport {
+  as_of: string;
+  departments: DepartmentAccountabilitySummary[];
+  items: AccountabilityItem[];
+}
+
 export interface CaseStatusResponse {
   status: CaseStatus;
   progress_percent: number;
   message: string;
+  error_message?: string | null;
 }
 
 export type DirectiveType = "government_action" | "judicial_direction" | "private_party" | "ongoing_injunction" | "administrative" | "judicial_outcome" | "financial";
@@ -70,4 +103,3 @@ export interface AuditLog {
   new_value?: unknown;
   ip_address?: string | null;
 }
-

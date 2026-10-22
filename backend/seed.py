@@ -1,20 +1,18 @@
 import asyncio
+import os
 from datetime import date, datetime, timezone
 
 from sqlalchemy import select
 
-from app.database import AsyncSessionLocal, engine
+from app.database import AsyncSessionLocal
 from app.models.audit_log import AuditAction
 from app.models.case import Case, CaseStatus
 from app.models.directive import Directive, DirectiveStatus, RiskLevel
 from app.models.user import User, UserRole
 from app.services.audit_service import append_audit_log
-from app.models.base import Base
+from app.security import hash_password
 
 async def run() -> None:
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
     async with AsyncSessionLocal() as db:
         # system actor
         system = (await db.execute(select(User).where(User.email == "system@aadeshpaalan"))).scalars().first()
@@ -25,10 +23,12 @@ async def run() -> None:
                 designation="System",
                 department="System",
                 role=UserRole.ADMIN,
-                is_active=True,
+                is_active=False,
             )
             db.add(system)
             await db.flush()
+        else:
+            system.is_active = False
 
         # 3 test users
         users = [
@@ -38,7 +38,13 @@ async def run() -> None:
         ]
         created_users = []
         for name, email, desig, dept, role in users:
+            password_key = f"SEED_{role.value.upper()}_PASSWORD"
+            initial_password = os.environ.get(password_key)
             u = (await db.execute(select(User).where(User.email == email))).scalars().first()
+            if (u is None or not u.password_hash) and (
+                not initial_password or len(initial_password) < 12
+            ):
+                raise RuntimeError(f"Set {password_key} to a value of at least 12 characters to provision {email}")
             if u is None:
                 u = User(
                     name=name,
@@ -47,102 +53,136 @@ async def run() -> None:
                     department=dept,
                     role=role,
                     is_active=True,
+                    password_hash=hash_password(initial_password),
                 )
                 db.add(u)
                 await db.flush()
+            elif not u.password_hash:
+                assert initial_password is not None
+                u.password_hash = hash_password(initial_password)
             created_users.append(u)
 
         uploader = created_users[2]  # admin also can upload
 
-        # 2 sample cases
-        case1 = Case(
-            case_number="WP 1234/2025",
-            court_name="High Court of Karnataka",
-            judgment_date=date(2025, 3, 15),
-            uploaded_by=uploader.id,
-            upload_timestamp=datetime.now(timezone.utc),
-            status=CaseStatus.VERIFIED,
-            pdf_path="/app/storage/judgments/sample1.pdf",
-            raw_text="(seed) sample judgment text",
-            ocr_confidence=0.95,
-        )
-        case2 = Case(
-            case_number="WP 5678/2025",
-            court_name="High Court of Karnataka",
-            judgment_date=date(2025, 4, 1),
-            uploaded_by=uploader.id,
-            upload_timestamp=datetime.now(timezone.utc),
-            status=CaseStatus.VERIFIED,
-            pdf_path="/app/storage/judgments/sample2.pdf",
-            raw_text="(seed) sample judgment text",
-            ocr_confidence=0.95,
-        )
-        db.add_all([case1, case2])
+        case_specs = [
+            ("WP 1234/2025", date(2025, 3, 15), "/app/storage/judgments/sample1.pdf"),
+            ("WP 5678/2025", date(2025, 4, 1), "/app/storage/judgments/sample2.pdf"),
+        ]
+        cases: dict[str, Case] = {}
+        new_cases: list[Case] = []
+        for case_number, judgment_date, pdf_path in case_specs:
+            case = (
+                await db.execute(select(Case).where(Case.case_number == case_number))
+            ).scalars().first()
+            if case is None:
+                case = Case(
+                    case_number=case_number,
+                    court_name="High Court of Karnataka",
+                    judgment_date=judgment_date,
+                    uploaded_by=uploader.id,
+                    department="Law",
+                    upload_timestamp=datetime.now(timezone.utc),
+                    status=CaseStatus.VERIFIED,
+                    pdf_path=pdf_path,
+                    raw_text="(seed) sample judgment text",
+                    ocr_confidence=0.95,
+                )
+                db.add(case)
+                new_cases.append(case)
+            cases[case_number] = case
         await db.flush()
 
-        directives = [
-            Directive(
-                case_id=case1.id,
-                directive_text="Groundwater compliance report",
-                source_paragraph="Para 12",
-                confidence_score=0.9,
-                owner_designation="Deputy Secretary, Revenue",
-                owner_department="Revenue",
-                deadline=date(2025, 4, 28),
-                deadline_basis="Order date + 30 days (seed)",
-                status=DirectiveStatus.VERIFIED,
-                risk_level=RiskLevel.OVERDUE,
-                requires_human_review=False,
-                verified_by=created_users[0].id,
-                verified_at=datetime.now(timezone.utc),
-                notes=None,
+        reviewer = created_users[0]
+        directive_specs = [
+            (
+                "WP 1234/2025",
+                "Groundwater compliance report",
+                "Para 12",
+                0.9,
+                "Deputy Secretary, Revenue",
+                "Revenue",
+                date(2025, 4, 28),
+                "Order date + 30 days (seed)",
+                RiskLevel.OVERDUE,
             ),
-            Directive(
-                case_id=case1.id,
-                directive_text="Encroachment removal",
-                source_paragraph="Para 8",
-                confidence_score=0.86,
-                owner_designation="Municipal Commissioner",
-                owner_department="Urban Development",
-                deadline=date(2025, 5, 10),
-                deadline_basis="Order date + 6 weeks (seed)",
-                status=DirectiveStatus.VERIFIED,
-                risk_level=RiskLevel.DUE_SOON,
-                requires_human_review=False,
-                verified_by=created_users[0].id,
-                verified_at=datetime.now(timezone.utc),
-                notes=None,
+            (
+                "WP 1234/2025",
+                "Encroachment removal",
+                "Para 8",
+                0.86,
+                "Municipal Commissioner",
+                "Urban Development",
+                date(2025, 5, 10),
+                "Order date + 6 weeks (seed)",
+                RiskLevel.DUE_SOON,
             ),
-            Directive(
-                case_id=case2.id,
-                directive_text="SLP monitoring",
-                source_paragraph="Para 3",
-                confidence_score=0.8,
-                owner_designation="Principal Secretary",
-                owner_department="Law",
-                deadline=date(2025, 7, 16),
-                deadline_basis="Order date + 90 days (seed)",
-                status=DirectiveStatus.VERIFIED,
-                risk_level=RiskLevel.WATCH,
-                requires_human_review=False,
-                verified_by=created_users[0].id,
-                verified_at=datetime.now(timezone.utc),
-                notes=None,
+            (
+                "WP 5678/2025",
+                "SLP monitoring",
+                "Para 3",
+                0.8,
+                "Principal Secretary",
+                "Law",
+                date(2025, 7, 16),
+                "Order date + 90 days (seed)",
+                RiskLevel.WATCH,
             ),
         ]
+        directives: list[Directive] = []
+        for (
+            case_number,
+            directive_text,
+            source_paragraph,
+            confidence_score,
+            owner_designation,
+            owner_department,
+            deadline,
+            deadline_basis,
+            risk_level,
+        ) in directive_specs:
+            case = cases[case_number]
+            exists = await db.scalar(
+                select(Directive.id)
+                .where(
+                    Directive.case_id == case.id,
+                    Directive.directive_text == directive_text,
+                )
+                .limit(1)
+            )
+            if exists is not None:
+                continue
+            directives.append(
+                Directive(
+                    case_id=case.id,
+                    directive_text=directive_text,
+                    source_paragraph=source_paragraph,
+                    confidence_score=confidence_score,
+                    owner_designation=owner_designation,
+                    owner_department=owner_department,
+                    deadline=deadline,
+                    deadline_basis=deadline_basis,
+                    status=DirectiveStatus.VERIFIED,
+                    risk_level=risk_level,
+                    requires_human_review=False,
+                    verified_by=reviewer.id,
+                    verified_at=datetime.now(timezone.utc),
+                    notes=None,
+                )
+            )
         db.add_all(directives)
         await db.flush()
 
         # Audit logs
-        await append_audit_log(
-            db,
-            table_name="cases",
-            record_id=case1.id,
-            action=AuditAction.CREATED,
-            officer_id=uploader.id,
-            officer_name=uploader.name,
-            new_value={"event": "seed_case_created"},
-        )
+        for case in new_cases:
+            await append_audit_log(
+                db,
+                table_name="cases",
+                record_id=case.id,
+                action=AuditAction.CREATED,
+                officer_id=uploader.id,
+                officer_name=uploader.name,
+                new_value={"event": "seed_case_created"},
+            )
         for d in directives:
             await append_audit_log(
                 db,
@@ -150,7 +190,7 @@ async def run() -> None:
                 record_id=d.id,
                 action=AuditAction.VERIFIED,
                 officer_id=created_users[0].id,
-                officer_name=created_users[0].name,
+                officer_name=reviewer.name,
                 new_value={"event": "seed_directive_verified"},
             )
 
@@ -159,4 +199,3 @@ async def run() -> None:
 
 if __name__ == "__main__":
     asyncio.run(run())
-

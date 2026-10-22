@@ -39,3 +39,19 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   return (await res.json()) as T;
 }
 
+export async function apiFetchBlob(
+  path: string,
+  accept = "application/pdf"
+): Promise<Blob> {
+  const session = getSession();
+  const headers = new Headers({ Accept: accept });
+  if (session?.token) {
+    headers.set("Authorization", `Bearer ${session.token}`);
+  }
+  const res = await fetch(`${getBaseUrl()}${path}`, { headers });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `HTTP ${res.status}`);
+  }
+  return res.blob();
+}

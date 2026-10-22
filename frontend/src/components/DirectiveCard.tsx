@@ -13,6 +13,9 @@ const TYPE_LABELS: Record<DirectiveType, { label: string; cls: string }> = {
   judicial_direction: { label: "Judicial",       cls: "bg-purple-900/30 text-purple-300 border-purple-700/40" },
   private_party:      { label: "Private Party",  cls: "bg-slate-800 text-slate-400 border-slate-700" },
   ongoing_injunction: { label: "Injunction",     cls: "bg-risk-watch/15 text-risk-watch border-risk-watch/30" },
+  administrative:     { label: "Administrative", cls: "bg-slate-800 text-slate-300 border-slate-700" },
+  judicial_outcome:   { label: "Judicial Outcome", cls: "bg-purple-900/30 text-purple-300 border-purple-700/40" },
+  financial:          { label: "Financial", cls: "bg-emerald-900/30 text-emerald-300 border-emerald-700/40" },
 };
 
 export function DirectiveCard({

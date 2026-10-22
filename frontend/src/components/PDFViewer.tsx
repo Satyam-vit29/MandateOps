@@ -1,12 +1,33 @@
-import { getSession } from "../api/sessionStore";
-
-const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, "") ?? "http://localhost:8000";
+import { useEffect, useState } from "react";
+import { apiFetchBlob } from "../api/client";
+import { useSession } from "../api/sessionStore";
 
 export function PDFViewer({ caseId }: { caseId: string }) {
-  const session = getSession();
-  const src = session
-    ? `${API_BASE}/api/cases/${caseId}/pdf?token=${session.token}`
-    : null;
+  const session = useSession();
+  const [src, setSrc] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl: string | null = null;
+    setSrc(null);
+    setError(null);
+    if (session) {
+      apiFetchBlob(`/api/cases/${caseId}/pdf`)
+        .then((blob) => {
+          objectUrl = URL.createObjectURL(blob);
+          if (active) setSrc(objectUrl);
+          else URL.revokeObjectURL(objectUrl);
+        })
+        .catch(() => {
+          if (active) setError("Unable to load the authorized PDF.");
+        });
+    }
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [caseId, session]);
 
   return (
     <div className="h-full flex flex-col">
@@ -29,6 +50,8 @@ export function PDFViewer({ caseId }: { caseId: string }) {
           className="flex-1 w-full border-0 min-h-0"
           title="Judgment PDF"
         />
+      ) : error ? (
+        <div className="flex-1 flex items-center justify-center text-risk-overdue text-sm">{error}</div>
       ) : (
         <div className="flex-1 flex items-center justify-center text-slate-400 text-sm">
           Not authenticated

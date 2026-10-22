@@ -14,7 +14,7 @@ from app.services.audit_service import append_audit_log
 from app.utils.org_mapping import map_responsibility_to_designation
 
 
-MODEL = "llama-3.3-70b-versatile"
+MODEL = "openai/gpt-oss-120b"
 _PASS1_CHARS = 3000
 _PASS2_CHARS = 12000
 

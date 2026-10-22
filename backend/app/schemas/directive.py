@@ -1,6 +1,8 @@
 from datetime import date, datetime
 
-from pydantic import BaseModel
+from typing import Literal
+
+from pydantic import BaseModel, Field
 
 from app.models.directive import DirectiveStatus, RiskLevel
 
@@ -44,3 +46,22 @@ class DirectiveVerifyIn(BaseModel):
 
 class DirectiveStatusUpdateIn(BaseModel):
     status: DirectiveStatus
+    reason: str = Field(min_length=3, max_length=2000)
+
+
+class EvidenceDecisionIn(BaseModel):
+    action: Literal["approved", "rejected", "correction_requested"]
+    reason: str = Field(min_length=3, max_length=2000)
+
+
+class DeadlineAmendmentIn(BaseModel):
+    proposed_deadline: date | None
+    change_type: Literal["amendment", "extension", "stay", "correction"]
+    source: str = Field(min_length=3, max_length=1000)
+    basis: str = Field(min_length=3, max_length=1000)
+    reason: str = Field(min_length=3, max_length=2000)
+
+
+class DeadlineDecisionIn(BaseModel):
+    action: Literal["approved", "rejected"]
+    reason: str = Field(min_length=3, max_length=2000)

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { format, parseISO } from "date-fns";
 import type { Directive, RiskLevel } from "../types/api";
@@ -12,23 +12,39 @@ type Row = {
 };
 
 function sortKey(level: RiskLevel) {
-  return { overdue: 0, critical: 1, due_soon: 2, watch: 3, compliant: 4 }[level];
+  const order: Record<RiskLevel, number> = {
+    overdue: 0,
+    critical: 1,
+    due_soon: 2,
+    watch: 3,
+    compliant: 4,
+    archived_unverified: 5
+  };
+  return order[level];
 }
 
 export function ContemptRadar({
   rows,
   onExportCsv,
+  onExportPdf,
   showAllTypes,
   onToggleTypes,
+  department,
+  onDepartmentChange,
+  risk,
+  onRiskChange,
 }: {
   rows: Row[];
   onExportCsv: () => void;
+  onExportPdf: () => void;
   showAllTypes?: boolean;
   onToggleTypes?: () => void;
+  department: string;
+  onDepartmentChange: (department: string) => void;
+  risk: RiskLevel | "all";
+  onRiskChange: (risk: RiskLevel | "all") => void;
 }) {
   const nav = useNavigate();
-  const [risk, setRisk] = useState<RiskLevel | "all">("all");
-  const [department, setDepartment] = useState<string>("all");
 
   const departments = useMemo(() => {
     const set = new Set<string>();
@@ -56,7 +72,7 @@ export function ContemptRadar({
           <select
             className="bg-slate-900 border border-slate-800 rounded-md px-2 py-1 text-sm"
             value={department}
-            onChange={(e) => setDepartment(e.target.value)}
+            onChange={(e) => onDepartmentChange(e.target.value)}
           >
             {departments.map((d) => (
               <option key={d} value={d}>
@@ -67,7 +83,7 @@ export function ContemptRadar({
           <select
             className="bg-slate-900 border border-slate-800 rounded-md px-2 py-1 text-sm"
             value={risk}
-            onChange={(e) => setRisk(e.target.value as RiskLevel | "all")}
+            onChange={(e) => onRiskChange(e.target.value as RiskLevel | "all")}
           >
             <option value="all">All risk</option>
             <option value="overdue">Overdue</option>
@@ -75,6 +91,7 @@ export function ContemptRadar({
             <option value="due_soon">Due soon</option>
             <option value="watch">Watch</option>
             <option value="compliant">Compliant</option>
+            <option value="archived_unverified">Archived / unverified</option>
           </select>
           {onToggleTypes && (
             <button
@@ -91,6 +108,12 @@ export function ContemptRadar({
             className="px-3 py-1.5 rounded-md bg-saffron text-slate-950 text-sm font-semibold hover:brightness-95"
           >
             Export CSV
+          </button>
+          <button
+            onClick={onExportPdf}
+            className="px-3 py-1.5 rounded-md border border-slate-700 text-slate-200 text-sm hover:bg-slate-800"
+          >
+            Export PDF
           </button>
         </div>
       </div>
@@ -145,4 +168,3 @@ export function ContemptRadar({
     </div>
   );
 }
-

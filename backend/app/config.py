@@ -15,7 +15,12 @@ class Settings(BaseSettings):
     nic_smtp_port: int | None = None
     nic_smtp_user: str | None = None
     nic_smtp_pass: str | None = None
+    reminder_poll_interval_seconds: int = 300
+    reminder_escalation_after_days: int = 3
+    reminder_escalation_roles: str = "reviewer,admin"
+    reminder_max_attempts: int = 3
+    reminder_retry_backoff_seconds: int = 900
+    extraction_recovery_interval_seconds: int = 30
 
 
 settings = Settings()
-

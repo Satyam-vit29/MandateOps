@@ -152,7 +152,7 @@ _ORG_ENTRIES: list[tuple[str, str, int]] = [
     ("forest department", "Principal Chief Conservator of Forests", 5),
     ("environment department", "Principal Secretary (Environment)", 5),
     ("ecology", "Secretary, Department of Ecology & Environment", 5),
-    ("revenue department", "Principal Secretary (Revenue)", 5),
+    ("revenue department", "Deputy Secretary, Revenue", 5),
     ("land records", "Director, Land Records", 5),
     ("survey department", "Director, Survey & Settlement", 5),
     ("groundwater", "Director, Ground Water Department", 5),
@@ -204,10 +204,10 @@ _ORG_ENTRIES: list[tuple[str, str, int]] = [
     ("state of ", "Chief Secretary", 1),
     ("union of india", "Secretary, Ministry of Law & Justice", 1),
     ("central government", "Secretary, Ministry of Law & Justice", 1),
-    ("respondent", "Needs Manual Assignment", 1),
-    ("concerned authority", "Needs Manual Assignment", 1),
-    ("nodal officer", "Needs Manual Assignment", 1),
-    ("competent authority", "Needs Manual Assignment", 1),
+    ("respondent", "Concerned Authority", 1),
+    ("concerned authority", "Concerned Authority", 1),
+    ("nodal officer", "Concerned Authority", 1),
+    ("competent authority", "Concerned Authority", 1),
 ]
 
 # Sort once at import time: highest priority first, then longest key (most specific) first
@@ -269,7 +269,7 @@ def map_responsibility_to_designation(responsible_party_description: str) -> Org
             )
 
     return OrgMappingResult(
-        designation="Needs Manual Assignment",
+        designation="Concerned Authority",
         requires_human_review=True,
         matched_key=None,
         priority=0,

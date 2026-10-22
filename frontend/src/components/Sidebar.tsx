@@ -31,6 +31,9 @@ export function Sidebar() {
       <nav className="space-y-1 flex-1">
         <NavItem to="/" label="Dashboard" />
         <NavItem to="/upload" label="Upload Judgment" />
+        {(session?.role === "reviewer" || session?.role === "admin") && (
+          <NavItem to="/evidence-review" label="Evidence Review" />
+        )}
       </nav>
 
       <div className="pt-4 border-t border-slate-800">
@@ -53,4 +56,3 @@ export function Sidebar() {
     </aside>
   );
 }
-

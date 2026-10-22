@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,9 +11,9 @@ async def append_audit_log(
     db: AsyncSession,
     *,
     table_name: str,
-    record_id: uuid.UUID,
+    record_id: str,
     action: AuditAction,
-    officer_id: uuid.UUID,
+    officer_id: str,
     officer_name: str,
     old_value: dict | None = None,
     new_value: dict | None = None,
@@ -35,4 +34,3 @@ async def append_audit_log(
     db.add(entry)
     await db.flush()
     return entry
-
