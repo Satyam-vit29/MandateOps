@@ -195,7 +195,7 @@ $env:SEED_ADMIN_PASSWORD = "<unique-admin-password>"
 python .\seed.py
 ```
 
-Seeded login accounts: `reviewer@karnataka.gov.in`, `officer@karnataka.gov.in`, and `admin@karnataka.gov.in` (plus the inactive `system@aadeshpaalan` audit actor). To rotate or provision any active user's password interactively:
+Seeded login accounts: `reviewer@karnataka.gov.in`, `officer@karnataka.gov.in`, and `admin@karnataka.gov.in` (plus an inactive internal system audit actor). To rotate or provision any active user's password interactively:
 
 ```powershell
 python .\provision_user.py
