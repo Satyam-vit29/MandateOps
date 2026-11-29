@@ -22,8 +22,8 @@ log = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     workers = (
-        asyncio.create_task(reminder_worker_loop(), name="aadeshpaalan-reminder-worker"),
-        asyncio.create_task(processing_worker_loop(), name="aadeshpaalan-extraction-worker"),
+        asyncio.create_task(reminder_worker_loop(), name="mandateops-reminder-worker"),
+        asyncio.create_task(processing_worker_loop(), name="mandateops-extraction-worker"),
     )
     try:
         yield
@@ -33,7 +33,7 @@ async def lifespan(_app: FastAPI):
         await asyncio.gather(*workers, return_exceptions=True)
         log.info("Background workers stopped")
 
-app = FastAPI(title="AadeshPaalan API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="MandateOps API", version="0.1.0", lifespan=lifespan)
 
 import os
 

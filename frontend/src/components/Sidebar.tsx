@@ -24,7 +24,7 @@ export function Sidebar() {
   return (
     <aside className="w-72 border-r border-slate-800 bg-[#0B1222] h-screen sticky top-0 p-4 flex flex-col overflow-y-auto">
       <div className="mb-6">
-        <div className="text-lg font-semibold tracking-tight">AadeshPaalan</div>
+        <div className="text-lg font-semibold tracking-tight">MandateOps</div>
         <div className="text-xs text-slate-400">Court compliance execution overlay</div>
       </div>
 
